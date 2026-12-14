@@ -68,10 +68,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         if (filePath == null)
             throw new InvalidOperationException("Klaviyo OpenAPI document download failed.");
 
-        string rawDocument = await _fileUtil.Read(filePath, cancellationToken: cancellationToken);
-        string trimmedDocument = rawDocument.TrimStart();
-
-        if (!trimmedDocument.StartsWith('{') && !trimmedDocument.StartsWith('['))
+        if (!await StartsWithJsonContainer(filePath, cancellationToken))
         {
             string convertedFilePath = Path.Combine(gitDirectory, "openapi.converted.json");
             await _fileUtil.DeleteIfExists(convertedFilePath, cancellationToken: cancellationToken);
@@ -110,6 +107,21 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
 
         return ValueTask.CompletedTask;
     }
+    private async ValueTask<bool> StartsWithJsonContainer(string path, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(_fileUtil.OpenRead(path, log: false));
+        var buffer = new char[128];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) != 0)
+        {
+            ReadOnlySpan<char> text = buffer.AsSpan(0, count).TrimStart();
+            if (!text.IsEmpty)
+                return text[0] is '{' or '[';
+        }
+
+        return false;
+    }
+
     private async ValueTask BuildAndPush(string gitDirectory, CancellationToken cancellationToken)
     {
         string projFilePath = Path.Combine(gitDirectory, "src", Constants.Library, $"{Constants.Library}.csproj");
