@@ -7,6 +7,7 @@ using Soenneker.Utils.Dotnet.Abstract;
 using Soenneker.Utils.Environment;
 
 using System;
+using System.Buffers;
 using System.IO;
 
 using System.Threading;
@@ -109,17 +110,24 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
     }
     private async ValueTask<bool> StartsWithJsonContainer(string path, CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(_fileUtil.OpenRead(path, log: false));
-        var buffer = new char[128];
-        int count;
-        while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) != 0)
+        using var reader = new StreamReader(_fileUtil.OpenRead(path, log: false), bufferSize: 128);
+        char[] buffer = ArrayPool<char>.Shared.Rent(128);
+        try
         {
-            ReadOnlySpan<char> text = buffer.AsSpan(0, count).TrimStart();
-            if (!text.IsEmpty)
-                return text[0] is '{' or '[';
-        }
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory(0, 128), cancellationToken)) != 0)
+            {
+                ReadOnlySpan<char> text = buffer.AsSpan(0, count).TrimStart();
+                if (!text.IsEmpty)
+                    return text[0] is '{' or '[';
+            }
 
-        return false;
+            return false;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     private async ValueTask BuildAndPush(string gitDirectory, CancellationToken cancellationToken)
