@@ -62,15 +62,9 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
 
         string targetFilePath = Path.Combine(gitDirectory, "openapi.json");
 
-        await _fileUtil.DeleteIfExists(targetFilePath, cancellationToken: cancellationToken);
-
         string openApiDocumentUrl = _configuration["Klaviyo:ClientGenerationUrl"] ?? "https://raw.githubusercontent.com/klaviyo/openapi/2026-10-15/openapi/stable.json";
 
-        string? filePath = await _fileDownloadUtil.Download(openApiDocumentUrl,
-            targetFilePath, fileExtension: ".json", cancellationToken: cancellationToken);
-
-        if (filePath == null)
-            throw new InvalidOperationException("Klaviyo OpenAPI document download failed.");
+        string filePath = await DownloadSpecification(openApiDocumentUrl, targetFilePath, cancellationToken);
 
         if (!await StartsWithJsonContainer(filePath, cancellationToken))
         {
@@ -89,6 +83,26 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         await _kiotaUtil.Generate(filePath, "KlaviyoOpenApiClient", Constants.Library, gitDirectory, cancellationToken).NoSync();
 
         await BuildAndPush(gitDirectory, cancellationToken).NoSync();
+    }
+
+    private async ValueTask<string> DownloadSpecification(string url, string target, CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 4;
+        for (int attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await _fileUtil.DeleteIfExists(target, cancellationToken: cancellationToken);
+            string? path = await _fileDownloadUtil.Download(url, target, fileExtension: ".json", cancellationToken: cancellationToken);
+            if (!string.IsNullOrWhiteSpace(path))
+                return path;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (attempt == maxAttempts)
+                throw new InvalidOperationException($"Klaviyo OpenAPI document download failed after {attempt} attempts.");
+
+            _logger.LogWarning("Klaviyo download attempt {Attempt} failed. Retrying.", attempt);
+            await Task.Delay(TimeSpan.FromSeconds((1 << attempt) + Random.Shared.NextDouble()), cancellationToken);
+        }
     }
 
     private async ValueTask DeleteAllExceptCsproj(string directoryPath, CancellationToken cancellationToken = default)
